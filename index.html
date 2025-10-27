@@ -1,0 +1,433 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Inkhale — Vape Shop Dashboard (₱)</title>
+  <style>
+    :root{ --bg:#f7fafc; --card:#fff; --muted:#6b7280; --accent:#4F46E5 }
+    html,body{height:100%}
+    body{ margin:0; font-family:system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; background:var(--bg); color:#0f172a }
+    .container{ max-width:1100px; margin:24px auto; padding:0 16px }
+    h1{ margin:0 0 8px 0 }
+    .muted{ color:#6b7280 }
+    .grid{ display:grid; gap:12px }
+    .kpi{ display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin:16px 0 }
+    .card{ background:var(--card); border-radius:10px; padding:12px; box-shadow:0 4px 12px rgba(2,6,23,.06) }
+    .kpi .card{ text-align:center }
+    .value{ font-size:28px; font-weight:700 }
+    .row{ display:grid; grid-template-columns:1fr 1fr; gap:12px }
+    label{ font-size:12px; color:#334155 }
+    input, select{ width:100%; box-sizing:border-box; padding:8px; border:1px solid #e5e7eb; border-radius:8px; }
+    .btn{ padding:8px 12px; border:none; background:var(--accent); color:white; border-radius:8px; cursor:pointer }
+    table{ width:100%; border-collapse:collapse; font-size:14px }
+    th,td{ padding:8px; border-bottom:1px solid #eef2f6; text-align:left }
+    .right{ text-align:right }
+    .toolbar{ display:flex; gap:8px; flex-wrap:wrap; align-items:center; justify-content:space-between }
+    .tabs{ display:flex; gap:8px; margin:10px 0 }
+    .tab{ padding:8px 12px; border-radius:999px; background:#eef2ff; cursor:pointer }
+    .tab.active{ background:#4F46E5; color:#fff }
+    .danger{ background:#e11d48 }
+    .auth{ max-width:420px; margin:60px auto }
+    .warn{ background:#fff7ed; border:1px solid #fdba74; color:#7c2d12; padding:12px; border-radius:8px }
+    .okay{ background:#ecfdf5; border:1px solid #6ee7b7; color:#065f46; padding:8px 10px; border-radius:6px; display:inline-block }
+    .fail{ background:#fef2f2; border:1px solid #fecaca; color:#7f1d1d; padding:8px 10px; border-radius:6px; display:inline-block }
+  </style>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+</head>
+<body>
+  <div class="container" id="app"></div>
+
+  <script>
+    // ===== CONFIG (your keys) =====
+    const SUPABASE_URL  = 'https://afhpxbqkukntizgmtaao.supabase.co';
+    const SUPABASE_ANON = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFmaHB4YnFrdWtudGl6Z210YWFvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjE1NzI4NTEsImV4cCI6MjA3NzE0ODg1MX0.zKXm0hLwQcK9-R0JsBC2tMAL0ex7R7zr7UKJqMXwV3E';
+
+    // ===== Utility =====
+    const peso = n => '₱' + Number(n||0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const today = () => new Date().toISOString().slice(0,10);
+    const params = new URLSearchParams(location.search);
+    const ORG = (params.get('org') || 'inkhale').toLowerCase().replace(/[^a-z0-9-_]/g, '');
+    const el = (sel, root=document) => root.querySelector(sel);
+    const els = (sel, root=document) => Array.from(root.querySelectorAll(sel));
+    function escapeHTML(s){ return (s+"").replace(/[&<>"']/g, c=> ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+    function supaReady(){ return typeof window !== 'undefined' && window.supabase && typeof window.supabase.createClient==='function'; }
+    let db = null;
+    if (supaReady() && /^https?:\/\//.test(SUPABASE_URL) && SUPABASE_ANON) { 
+      db = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON);
+    }
+
+    async function getSession(){ if(!db) return null; try{ const { data } = await db.auth.getSession(); return data.session; }catch{ return null; } }
+
+    function renderSetup(){ 
+      const app = el('#app');
+      app.innerHTML = `
+        <div class="card warn">
+          <h2 style="margin-top:0">Setup required</h2>
+          <p>Supabase did not initialize. Please reload or redeploy.</p>
+          <ul>
+            <li>CDN: ${supaReady()?'<span class="okay">OK</span>':'<span class="fail">Missing</span>'}</li>
+            <li>SUPABASE_URL present: ${/^https?:\/\//.test(SUPABASE_URL)?'<span class="okay">Yes</span>':'<span class="fail">No</span>'}</li>
+            <li>Anon key present: ${SUPABASE_ANON?'<span class="okay">Yes</span>':'<span class="fail">No</span>'}</li>
+          </ul>
+        </div>`;
+    }
+
+    function renderAuth(){
+      if(!db) return renderSetup();
+      const app = el('#app');
+      app.innerHTML = `
+        <div class="auth card">
+          <h2>Inkhale — Sign in</h2>
+          <div class="muted">Enter email & password. Or click Create account.</div>
+          <div style="margin-top:12px" class="row">
+            <div><label>Email</label><input id="a_email" type="email" placeholder="you@example.com"></div>
+            <div><label>Password</label><input id="a_pass" type="password" placeholder="••••••••"></div>
+          </div>
+          <div style="margin-top:12px" class="row">
+            <div><label>Org</label><input id="a_org" value="${ORG}"></div>
+            <div style="display:flex; align-items:flex-end; gap:8px;">
+              <button class="btn" id="btn_login">Sign in</button>
+              <button class="btn" id="btn_signup" style="background:#10b981">Create account</button>
+            </div>
+          </div>
+          <div class="muted" style="margin-top:8px">Tip: Share one email/password with staff to access the same shop data.</div>
+          <div style="margin-top:12px"><button class="btn" id="btn_diag">Run diagnostics</button></div>
+          <div id="diag_out" style="margin-top:8px"></div>
+        </div>`;
+
+      el('#btn_login').onclick = async () => {
+        try{
+          const email = el('#a_email').value.trim();
+          const password = el('#a_pass').value;
+          const org = el('#a_org').value.trim() || 'inkhale';
+          const { error } = await db.auth.signInWithPassword({ email, password });
+          if(error) return alert(error.message);
+          sessionStorage.setItem('ink_org', org);
+          renderApp();
+        }catch(e){ alert('Login failed: '+String(e)); }
+      };
+      el('#btn_signup').onclick = async () => {
+        try{
+          const email = el('#a_email').value.trim();
+          const password = el('#a_pass').value;
+          if(!email || !password) return alert('Enter email and password');
+          const { error } = await db.auth.signUp({ email, password });
+          if(error) return alert(error.message);
+          alert('Account created. If email confirmation is required, check your inbox, then sign in.');
+        }catch(e){ alert('Sign-up failed: '+String(e)); }
+      };
+      el('#btn_diag').onclick = async () => {
+        const out = el('#diag_out'); const lines = [];
+        lines.push(`peso(1234.5) => ${peso(1234.5)} (expect ₱1,234.50)`);
+        lines.push(`today() => ${today()} (expect YYYY-MM-DD)`);
+        try { const s = await db.auth.getSession(); lines.push('auth.getSession(): OK'); } catch(e) { lines.push('auth.getSession(): ERROR '+String(e)); }
+        out.innerHTML = `<div class="okay">${lines.map(x=>'• '+x).join('<br>')}</div>`;
+      };
+    }
+
+    async function renderApp(){
+      const session = await getSession();
+      if(!session) return renderAuth();
+      const org = sessionStorage.getItem('ink_org') || ORG;
+      const app = el('#app');
+      app.innerHTML = `
+        <div class="toolbar">
+          <div>
+            <h1>Inkhale — Vape Shop Dashboard</h1>
+            <div class="muted">Org: <b id="orgLabel">${org}</b> • Signed in as ${session.user.email}</div>
+          </div>
+          <div style="display:flex; gap:8px; align-items:center">
+            <button class="btn" id="btn_signout" style="background:#ef4444">Sign out</button>
+          </div>
+        </div>
+
+        <section class="kpi">
+          <div class="card"><div class="muted">Total Income</div><div id="kpi-income" class="value">₱0.00</div></div>
+          <div class="card"><div class="muted">Total Expenses</div><div id="kpi-expenses" class="value">₱0.00</div></div>
+          <div class="card"><div class="muted">Net</div><div id="kpi-net" class="value">₱0.00</div></div>
+        </section>
+
+        <div class="tabs">
+          <div class="tab active" data-tab="income">Income</div>
+          <div class="tab" data-tab="expenses">Expenses</div>
+          <div class="tab" data-tab="inventory">Inventory</div>
+          <div class="tab" data-tab="compare">Compare</div>
+        </div>
+
+        <div id="view"></div>
+
+        <div class="card" style="margin-top:12px">
+          <details>
+            <summary>Diagnostics & tests</summary>
+            <div id="tests"></div>
+            <div style="margin-top:8px"><button class="btn" id="run_tests">Run tests</button></div>
+          </details>
+        </div>
+      `;
+
+      el('#btn_signout').onclick = async () => { try{ await db.auth.signOut(); }catch{} renderAuth(); };
+
+      function setTab(name){ els('.tab').forEach(t=> t.classList.toggle('active', t.dataset.tab===name));
+        if(name==='income')   renderIncome(org);
+        if(name==='expenses') renderExpenses(org);
+        if(name==='inventory')renderInventory(org);
+        if(name==='compare')  renderCompare(org);
+      }
+      els('.tab').forEach(t=> t.onclick = () => setTab(t.dataset.tab));
+      setTab('income');
+      await refreshKpis(org);
+      el('#run_tests').onclick = runTests;
+    }
+
+    async function refreshKpis(org){
+      const session = await getSession(); if(!session || !db) return;
+      try{
+        const { data: inc } = await db.from('incomes').select('amount').eq('org_id', org);
+        const { data: exp } = await db.from('expenses').select('amount').eq('org_id', org);
+        const ti = (inc||[]).reduce((a,b)=> a + Number(b.amount||0), 0);
+        const te = (exp||[]).reduce((a,b)=> a + Number(b.amount||0), 0);
+        el('#kpi-income').textContent = peso(ti);
+        el('#kpi-expenses').textContent = peso(te);
+        const net = ti - te; el('#kpi-net').textContent = peso(net); el('#kpi-net').style.color = net>=0?'green':'red';
+      }catch(e){ console.warn('KPI load failed:', e); }
+    }
+
+    async function renderIncome(org){
+      const v = el('#view');
+      v.innerHTML = `
+        <div class="card">
+          <h3>Add Income</h3>
+          <div class="row">
+            <div><label>Date</label><input id="i_date" type="date" value="${today()}"/></div>
+            <div><label>Amount (₱)</label><input id="i_amt" type="number" step="0.01" placeholder="0.00"/></div>
+          </div>
+          <div style="margin-top:8px"><label>Note</label><input id="i_note" placeholder="e.g., Disposable Vape"/></div>
+          <div style="margin-top:12px"><button class="btn" id="i_add">Add Income</button></div>
+        </div>
+        <div class="card">
+          <h3>Recent Income</h3>
+          <table><thead><tr><th>Date</th><th>Amount</th><th>Note</th><th></th></tr></thead><tbody id="i_body"></tbody></table>
+        </div>`;
+
+      el('#i_add').onclick = async () => {
+        const date = el('#i_date').value || today();
+        const amt  = parseFloat(el('#i_amt').value||'0');
+        if(isNaN(amt) || amt<=0) return alert('Enter a valid amount');
+        const note = el('#i_note').value.trim();
+        try{ await db.from('incomes').insert({ org_id: org, date, amount: amt, note }); el('#i_amt').value=''; el('#i_note').value=''; await loadIncome(org); await refreshKpis(org); }
+        catch(e){ alert('Save failed: '+String(e)); }
+      };
+      await loadIncome(org);
+    }
+    async function loadIncome(org){
+      try{
+        const { data } = await db.from('incomes').select('*').eq('org_id', org).order('date', { ascending: false }).limit(200);
+        const body = el('#i_body'); body.innerHTML = '';
+        (data||[]).forEach(r => {
+          const tr = document.createElement('tr');
+          tr.innerHTML = `<td>${r.date}</td><td>${peso(r.amount)}</td><td>${escapeHTML(r.note||'')}</td><td class="right"><button class="btn danger" data-del="${r.id}">Delete</button></td>`;
+          body.appendChild(tr);
+        });
+        els('[data-del]').forEach(b=> b.onclick = async ()=>{ try{ await db.from('incomes').delete().eq('id', b.dataset.del); await loadIncome(org); await refreshKpis(org);} catch(e){ alert('Delete failed: '+String(e)); } });
+      }catch(e){ console.warn('Income load failed:', e); }
+    }
+
+    async function renderExpenses(org){
+      const v = el('#view');
+      v.innerHTML = `
+        <div class="card">
+          <h3>Add Expense</h3>
+          <div class="row">
+            <div><label>Date</label><input id="e_date" type="date" value="${today()}"/></div>
+            <div><label>Amount (₱)</label><input id="e_amt" type="number" step="0.01" placeholder="0.00"/></div>
+          </div>
+          <div class="row" style="margin-top:8px">
+            <div><label>Category</label>
+              <select id="e_cat">
+                <option>Rent</option><option>Utilities</option><option>Taxes</option>
+                <option>Inventory</option><option>Supplies</option><option>Marketing</option>
+                <option>Salaries</option><option>Repairs</option><option>Misc</option>
+              </select>
+            </div>
+            <div><label>Note</label><input id="e_note" placeholder="e.g., Electricity bill"/></div>
+          </div>
+          <div style="margin-top:12px"><button class="btn" id="e_add">Add Expense</button></div>
+        </div>
+        <div class="card">
+          <h3>Recent Expenses</h3>
+          <table><thead><tr><th>Date</th><th>Amount</th><th>Category</th><th>Note</th><th></th></tr></thead><tbody id="e_body"></tbody></table>
+        </div>`;
+
+      el('#e_add').onclick = async () => {
+        const date = el('#e_date').value || today();
+        const amt  = parseFloat(el('#e_amt').value||'0');
+        if(isNaN(amt) || amt<=0) return alert('Enter a valid amount');
+        const cat  = el('#e_cat').value;
+        const note = el('#e_note').value.trim();
+        try{ await db.from('expenses').insert({ org_id: org, date, amount: amt, category: cat, note }); el('#e_amt').value=''; el('#e_note').value=''; await loadExpenses(org); await refreshKpis(org); }
+        catch(e){ alert('Save failed: '+String(e)); }
+      };
+      await loadExpenses(org);
+    }
+    async function loadExpenses(org){
+      try{
+        const { data } = await db.from('expenses').select('*').eq('org_id', org).order('date', { ascending: false }).limit(200);
+        const body = el('#e_body'); body.innerHTML = '';
+        (data||[]).forEach(r => {
+          const tr = document.createElement('tr');
+          tr.innerHTML = `<td>${r.date}</td><td>${peso(r.amount)}</td><td>${escapeHTML(r.category||'')}</td><td>${escapeHTML(r.note||'')}</td><td class="right"><button class="btn danger" data-del-e="${r.id}">Delete</button></td>`;
+          body.appendChild(tr);
+        });
+        els('[data-del-e]').forEach(b=> b.onclick = async ()=>{ try{ await db.from('expenses').delete().eq('id', b.dataset.delE); await loadExpenses(org); await refreshKpis(org);} catch(e){ alert('Delete failed: '+String(e)); } });
+      }catch(e){ console.warn('Expenses load failed:', e); }
+    }
+
+    async function renderInventory(org){
+      const v = el('#view');
+      v.innerHTML = `
+        <div class="card">
+          <h3>Add / Restock Item</h3>
+          <div class="row">
+            <div><label>Name</label><input id="p_name" placeholder="Product name"/></div>
+            <div><label>SKU</label><input id="p_sku" placeholder="SKU-001"/></div>
+          </div>
+          <div class="row" style="margin-top:8px">
+            <div><label>Qty</label><input id="p_qty" type="number" value="1"/></div>
+            <div><label>Cost (₱)</label><input id="p_cost" type="number" step="0.01" value="0"/></div>
+          </div>
+          <div class="row" style="margin-top:8px">
+            <div><label>Price (₱)</label><input id="p_price" type="number" step="0.01" value="0"/></div>
+            <div><label>Restock Date</label><input id="p_date" type="date" value="${today()}"/></div>
+          </div>
+          <div style="margin-top:12px"><button class="btn" id="p_add">Save Item</button></div>
+        </div>
+        <div class="card">
+          <h3>Inventory</h3>
+          <table><thead><tr><th>Name</th><th>SKU</th><th>Qty</th><th>Cost</th><th>Price</th><th>Restock</th><th></th></tr></thead><tbody id="p_body"></tbody></table>
+        </div>`;
+
+      el('#p_add').onclick = async () => {
+        const name = el('#p_name').value.trim(); if(!name) return alert('Enter name');
+        const sku  = el('#p_sku').value.trim();
+        const qty  = parseInt(el('#p_qty').value||'0',10);
+        const cost = parseFloat(el('#p_cost').value||'0');
+        const price= parseFloat(el('#p_price').value||'0');
+        const date = el('#p_date').value || today();
+        try{ await db.from('inventory').insert({ org_id: org, name, sku, qty, cost, price, last_restock: date }); el('#p_name').value=''; el('#p_sku').value=''; el('#p_qty').value='1'; el('#p_cost').value='0'; el('#p_price').value='0'; await loadInventory(org); }
+        catch(e){ alert('Save failed: '+String(e)); }
+      };
+      await loadInventory(org);
+    }
+    async function loadInventory(org){
+      try{
+        const { data } = await db.from('inventory').select('*').eq('org_id', org).order('inserted_at', { ascending: false }).limit(500);
+        const body = el('#p_body'); body.innerHTML = '';
+        (data||[]).forEach(r => {
+          const tr = document.createElement('tr');
+          tr.innerHTML = `<td>${escapeHTML(r.name)}</td><td>${escapeHTML(r.sku||'')}</td><td>${r.qty}</td><td>${peso(r.cost)}</td><td>${peso(r.price)}</td><td>${r.last_restock||''}</td><td class="right"><button class="btn danger" data-del-p="${r.id}">Delete</button></td>`;
+          body.appendChild(tr);
+        });
+        els('[data-del-p]').forEach(b=> b.onclick = async ()=>{ try{ await db.from('inventory').delete().eq('id', b.dataset.delP); await loadInventory(org);} catch(e){ alert('Delete failed: '+String(e)); } });
+      }catch(e){ console.warn('Inventory load failed:', e); }
+    }
+
+    async function renderCompare(org){
+      const v = el('#view');
+      v.innerHTML = `
+        <div class="card">
+          <h3>Income vs Expenses (last 6 months)</h3>
+          <canvas id="compChart" height="160"></canvas>
+          <div id="compTable" style="margin-top:12px"></div>
+        </div>`;
+
+      // UTC-safe helpers
+      const ym = (d) => `${d.getUTCFullYear()}-${String(d.getUTCMonth()+1).padStart(2,'0')}`;
+      const ymd = (y,m,day) => `${y}-${String(m).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
+
+      const now = new Date();
+      const baseUTC = new Date(Date.UTC(now.getFullYear(), now.getMonth(), 1)); // first of this month UTC
+      const months = [];
+      for (let i=5; i>=0; i--) {
+        const d = new Date(Date.UTC(baseUTC.getUTCFullYear(), baseUTC.getUTCMonth()-i, 1));
+        months.push(ym(d));
+      }
+      const oldest = new Date(Date.UTC(baseUTC.getUTCFullYear(), baseUTC.getUTCMonth()-5, 1));
+      const end    = new Date(Date.UTC(baseUTC.getUTCFullYear(), baseUTC.getUTCMonth()+1, 0)); // last day current month
+      const sinceStr = ymd(oldest.getUTCFullYear(), oldest.getUTCMonth()+1, 1);
+      const untilStr = ymd(end.getUTCFullYear(),    end.getUTCMonth()+1,    end.getUTCDate());
+
+      try {
+        const { data: inc } = await db.from('incomes')
+          .select('date,amount').eq('org_id', org).gte('date', sinceStr).lte('date', untilStr);
+        const { data: exp } = await db.from('expenses')
+          .select('date,amount').eq('org_id', org).gte('date', sinceStr).lte('date', untilStr);
+
+        const sumByMonth = (rows) => {
+          const m = new Map();
+          (rows||[]).forEach(r => {
+            const key = String(r.date||'').slice(0,7);
+            m.set(key, (m.get(key)||0) + Number(r.amount||0));
+          });
+          return m;
+        };
+
+        const incM = sumByMonth(inc), expM = sumByMonth(exp);
+        const incArr = months.map(m => incM.get(m) || 0);
+        const expArr = months.map(m => expM.get(m) || 0);
+
+        if(window.compChart) window.compChart.destroy();
+        const ctx = document.getElementById('compChart').getContext('2d');
+        window.compChart = new Chart(ctx, {
+          type:'bar',
+          data:{ labels: months, datasets:[ { label:'Income', data: incArr }, { label:'Expenses', data: expArr } ] },
+          options:{ responsive:true, scales:{ y:{ beginAtZero:true } } }
+        });
+
+        const rows = months.map(m=>({ month:m, income:incM.get(m)||0, expenses:expM.get(m)||0, net:(incM.get(m)||0)-(expM.get(m)||0) }));
+        const table = `<table class="table"><thead><tr><th>Month</th><th>Income</th><th>Expenses</th><th>Net</th></tr></thead><tbody>`+
+          rows.map(r=> `<tr><td>${r.month}</td><td>${peso(r.income)}</td><td>${peso(r.expenses)}</td><td>${peso(r.net)}</td></tr>`).join('')+`</tbody></table>`;
+        el('#compTable').innerHTML = table;
+      } catch (e) {
+        console.warn('Compare load failed:', e);
+        el('#compTable').innerHTML = `<div class="warn">Could not compute comparison. Check console for details.</div>`;
+      }
+    }
+
+    function assertEqual(name, got, expected){ return `${name}: ${got === expected ? 'PASS' : 'FAIL (got '+got+', expected '+expected+')'}`; }
+    async function runTests(){
+      const out = el('#tests');
+      const lines = [];
+      lines.push(assertEqual('peso(0)', peso(0), '₱0.00'));
+      lines.push(assertEqual('peso(1234.5)', peso(1234.5), '₱1,234.50'));
+      lines.push(`today() format: ${/\d{4}-\d{2}-\d{2}/.test(today()) ? 'PASS' : 'FAIL'}`);
+      lines.push(`Supabase client: ${db ? 'initialized' : 'NOT initialized'}`);
+      if(db){ try{ const ses = await db.auth.getSession(); lines.push('auth.getSession(): OK'); }catch(e){ lines.push('auth.getSession(): ERROR '+String(e)); } }
+      out.innerHTML = `<div class="okay">${lines.map(x=>'• '+x).join('<br>')}</div>`;
+    }
+
+    // Auth watcher + force logout via ?logout=1
+    if (db && db.auth && db.auth.onAuthStateChange) {
+      db.auth.onAuthStateChange((_event, _session) => {
+        getSession().then(s => { if (s) renderApp(); else renderAuth(); });
+      });
+    }
+    (async () => {
+      try {
+        const qp = new URLSearchParams(location.search);
+        if (qp.get('logout') === '1' && db) {
+          await db.auth.signOut();
+          const clean = location.origin + location.pathname;
+          history.replaceState({}, '', clean);
+          renderAuth();
+          return;
+        }
+      } catch {};
+      const session = await getSession();
+      if (!session) { renderAuth(); } else { renderApp(); }
+    })();
+  </script>
+</body>
+</html>
